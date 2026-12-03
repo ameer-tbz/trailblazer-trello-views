@@ -23,15 +23,40 @@
 
   var APP = { appKey: '1545bc8076b21ee949786f8854e27424', appName: 'Trailblazer Quick Views', appAuthor: 'Trailblazer Marketing' };
 
+
+  // Cards moved to the Done list but not ticked complete get ticked here, using the viewer's own
+  // authorization. Runs when the board (or a pop-up) loads, at most once a minute. No Butler runs used.
+  var lastSweep = 0;
+  function sweepDone(t, token) {
+    if (Date.now() - lastSweep < 60000) return Promise.resolve(0);
+    lastSweep = Date.now();
+    return Promise.all([t.lists('id', 'name'), t.cards('id', 'idList', 'due', 'dueComplete')]).then(function (r) {
+      var done = r[0].filter(function (l) { return l.name === 'Done'; })[0]; if (!done) return 0;
+      var todo = r[1].filter(function (c) { return c.idList === done.id && c.due && !c.dueComplete; });
+      return Promise.all(todo.map(function (c) {
+        return fetch('https://api.trello.com/1/cards/' + c.id + '?key=' + APP.appKey + '&token=' + token, {
+          method: 'PUT', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'dueComplete=true'
+        }).catch(function () {});
+      })).then(function () { return todo.length; });
+    }).catch(function () { return 0; });
+  }
+
+  function sweepIfAuthorized(t) {
+    var api = t.getRestApi();
+    api.isAuthorized().then(function (ok) { return ok ? api.getToken() : null; })
+      .then(function (tok) { if (tok) return sweepDone(t, tok); }).catch(function () {});
+  }
+
   window.TrelloPowerUp.initialize({
-    'board-buttons': function () {
+    'board-buttons': function (t) {
+      sweepIfAuthorized(t);
       return VIEWS.map(function (v) {
         return {
           icon: icon(v.icon),
           text: v.text,
           callback: function (t) {
             // Opens a pop-up inside Trello, so it works in the desktop app and the browser.
-            return t.modal({ url: './view.html?v=18', args: { view: v.view }, title: v.title || v.text, height: 640 });
+            return t.modal({ url: './view.html?v=19', args: { view: v.view }, title: v.title || v.text, height: 640 });
           }
         };
       });

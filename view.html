@@ -290,6 +290,24 @@
       });
   }
 
+
+  // Cards moved to the Done list but not ticked complete get ticked here, using the viewer's own
+  // authorization. Runs when the board (or a pop-up) loads, at most once a minute. No Butler runs used.
+  var lastSweep = 0;
+  function sweepDone(t, token) {
+    if (Date.now() - lastSweep < 60000) return Promise.resolve(0);
+    lastSweep = Date.now();
+    return Promise.all([t.lists('id', 'name'), t.cards('id', 'idList', 'due', 'dueComplete')]).then(function (r) {
+      var done = r[0].filter(function (l) { return l.name === 'Done'; })[0]; if (!done) return 0;
+      var todo = r[1].filter(function (c) { return c.idList === done.id && c.due && !c.dueComplete; });
+      return Promise.all(todo.map(function (c) {
+        return fetch('https://api.trello.com/1/cards/' + c.id + '?key=' + APP.appKey + '&token=' + token, {
+          method: 'PUT', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'dueComplete=true'
+        }).catch(function () {});
+      })).then(function () { return todo.length; });
+    }).catch(function () { return 0; });
+  }
+
   function load() {
     Promise.all([
       t.cards('id', 'name', 'desc', 'due', 'dueComplete', 'idList', 'labels', 'members'),
@@ -315,11 +333,12 @@
         }).catch(function () { token = null; showAuthBanner(); });
         return;
       }
-      hits = cards.filter(function (c) { return c.due && !c.dueComplete && listName[c.idList] && listName[c.idList] !== 'Start Here' && inView(c.due, now); })
+      hits = cards.filter(function (c) { return c.due && !c.dueComplete && listName[c.idList] && listName[c.idList] !== 'Start Here' && listName[c.idList] !== 'Done' && inView(c.due, now); })
                   .sort(function (a, b) { return new Date(a.due) - new Date(b.due); });
       document.getElementById('newBtn').style.display = token ? '' : 'none';
       if (!token) { showAuthBanner(); render(listName, now); return; }
       render(listName, now);
+      sweepDone(t, token);
       loadComments(boardId).then(function (m) { comments = m; render(listName, now); }).catch(function () {});
       loadPoints(boardId).then(function (pts) {
         hits.forEach(function (c) { if (pts[c.id] != null) c.points = pts[c.id]; });
