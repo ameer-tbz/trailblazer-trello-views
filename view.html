@@ -69,11 +69,16 @@
   .tab { font: inherit; font-size: 13px; font-weight: 600; color: #626f86; background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px; cursor: pointer; margin-bottom: -1px; }
   .tab:hover { color: #172b4d; }
   .tab.on { color: #0c66e4; border-bottom-color: #0c66e4; }
+  .tabsrow { display: flex; align-items: flex-end; gap: 12px; margin: 0 0 10px; border-bottom: 1px solid #dcdfe4; }
+  .tabsrow .tabs { flex: 1; margin: 0; border-bottom: 0; }
+  .scope { display: inline-flex; background: #f1f2f4; border-radius: 6px; padding: 2px; margin-bottom: 5px; }
+  .scope button { font: inherit; font-size: 12px; font-weight: 600; color: #44546f; background: none; border: 0; border-radius: 4px; padding: 4px 12px; cursor: pointer; }
+  .scope button.on { background: #fff; color: #0c66e4; box-shadow: 0 1px 2px rgba(9,30,66,.2); }
   .empty { color: #626f86; padding: 24px 0; text-align: center; }
 </style>
 </head>
 <body>
-<div class="tabs" id="tabs"></div>
+<div class="tabsrow"><div class="tabs" id="tabs"></div><div class="scope" id="scope"><button type="button" data-s="mine">Mine</button><button type="button" data-s="team">Team</button></div></div>
 <div id="auth"></div>
 <div class="top"><p class="sub" id="sub"></p><button class="btn" id="newBtn" type="button" style="display:none">+ New task</button></div>
 <form class="new" id="newForm" autocomplete="off">
@@ -105,7 +110,7 @@
   var AGILE_TOOLS = '59d4ef8cfea15a55b0086614';
   var t = window.TrelloPowerUp.iframe(APP);
   var api = t.getRestApi();
-  var token = null, comments = {}, expanded = {}, hits = [], board = null, listsAll = [], meId = null, LISTNAME = {};
+  var scope = 'mine', token = null, comments = {}, expanded = {}, hits = [], board = null, listsAll = [], meId = null, LISTNAME = {};
   var view = t.arg('view') || 'today';
   var TABS = [['today', 'Today'], ['nextday', 'Tomorrow'], ['week', 'This week'], ['overdue', 'Overdue'], ['yesterday', 'Done yesterday']];
   function drawTabs() {
@@ -139,8 +144,20 @@
 
   function hours(n) { return (Math.round(n * 100) / 100) + ' h'; }
 
+  // Mine = cards I own, cards with no owner, and (Done yesterday) cards I ticked off. Team = everything.
+  function visible() {
+    if (scope === 'team') return hits;
+    return hits.filter(function (c) {
+      var ms = c.members || [];
+      return !ms.length || ms.some(function (m) { return m.id === meId; }) || c.doneById === meId;
+    });
+  }
+  function drawScope() {
+    [].forEach.call(document.querySelectorAll('#scope button'), function (b) { b.classList.toggle('on', b.getAttribute('data-s') === scope); });
+  }
+
   function updateSub() {
-    var open = hits.filter(function (c) { return !c.done; });
+    var open = visible().filter(function (c) { return !c.done; });
     var total = open.reduce(function (s, c) { return s + (c.points || 0); }, 0);
     var txt = DESC[view] + ' ' + open.length + (open.length === 1 ? ' card' : ' cards');
     if (token) txt += ' · ' + hours(total);
@@ -165,9 +182,10 @@
 
   function render(listName, now) {
     var out = document.getElementById('out');
-    if (!hits.length) { out.innerHTML = '<div class="empty">Nothing here. Nice.</div>'; updateSub(); return; }
+    var list = visible();
+    if (!list.length) { out.innerHTML = '<div class="empty">Nothing here. Nice.</div>'; updateSub(); return; }
     var groups = {}, order = [];
-    hits.forEach(function (c) { var n = listName[c.idList]; if (!groups[n]) { groups[n] = []; order.push(n); } groups[n].push(c); });
+    list.forEach(function (c) { var n = listName[c.idList]; if (!groups[n]) { groups[n] = []; order.push(n); } groups[n].push(c); });
     var html = '';
     order.forEach(function (n) {
       html += '<h3>' + esc(n) + ' (' + groups[n].length + ')</h3>';
@@ -265,7 +283,7 @@
           var c = a.data && a.data.card; if (!c || c.dueComplete !== true || seen[c.id]) return;
           seen[c.id] = 1;
           var live = cardsById[c.id] || { id: c.id, name: c.name, labels: [], members: [], idList: null };
-          var row = Object.assign({}, live, { doneAt: a.date, doneBy: ((a.memberCreator || {}).fullName || '').split(' ')[0] });
+          var row = Object.assign({}, live, { doneAt: a.date, doneBy: ((a.memberCreator || {}).fullName || '').split(' ')[0], doneById: a.idMemberCreator });
           out.push(row);
         });
         return out.sort(function (a, b) { return new Date(a.doneAt) - new Date(b.doneAt); });
@@ -424,8 +442,16 @@
     load();
   });
 
+  document.getElementById('scope').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b || b.getAttribute('data-s') === scope) return;
+    scope = b.getAttribute('data-s'); drawScope();
+    t.set('member', 'private', 'scope', scope).catch(function () {}); // remembered per person
+    render(LISTNAME, new Date());
+  });
+
   drawTabs();
-  load();
+  t.get('member', 'private', 'scope', 'mine').then(function (v) { scope = v === 'team' ? 'team' : 'mine'; })
+    .catch(function () {}).then(function () { drawScope(); load(); });
 </script>
 </body>
 </html>
