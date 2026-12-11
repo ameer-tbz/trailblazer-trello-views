@@ -40,12 +40,20 @@
         }).catch(function () {});
       }
       function recurring(c) { return (c.labels || []).some(function (l) { return l.name === 'Recurring'; }); }
-      // 1. In Done but not ticked -> tick it.
-      var tick = r[1].filter(function (c) { return c.idList === done && c.due && !c.dueComplete; });
-      // 2. Ticked one-off task still in To Dos / In Progress -> move it to Done (recurring tasks roll over instead).
+      // 1. In Done but not ticked -> tick it. If ticking rolls it to a new date, it is a
+      //    recurring task (with or without the Recurring label): put it back in Recurring.
+      var tick = r[1].filter(function (c) { return c.idList === done && c.due && !c.dueComplete && !recurring(c); });
+      // 2. Ticked one-off task still in To Dos / In Progress -> move it to Done.
+      //    Recurring tasks reset to not-ticked the moment they roll, so they never match this.
       var move = r[1].filter(function (c) { return work.indexOf(c.idList) > -1 && c.dueComplete && !recurring(c); });
-      return Promise.all(tick.map(function (c) { return put(c.id, 'dueComplete=true'); })
-        .concat(move.map(function (c) { return put(c.id, 'idList=' + done + '&pos=top'); })))
+      var back = byName['Recurring'] || byName['To Dos'];
+      return Promise.all(tick.map(function (c) {
+        return fetch('https://api.trello.com/1/cards/' + c.id + '?key=' + APP.appKey + '&token=' + token, {
+          method: 'PUT', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'dueComplete=true'
+        }).then(function (res) { return res.json(); }).then(function (after) {
+          if (after && after.dueComplete === false && back) return put(c.id, 'idList=' + back); // rolled over: recurring
+        }).catch(function () {});
+      }).concat(move.map(function (c) { return put(c.id, 'idList=' + done + '&pos=top'); })))
         .then(function () { return tick.length + move.length; });
     }).catch(function () { return 0; });
   }
@@ -65,7 +73,7 @@
           text: v.text,
           callback: function (t) {
             // Opens a pop-up inside Trello, so it works in the desktop app and the browser.
-            return t.modal({ url: './view.html?v=20', args: { view: v.view }, title: v.title || v.text, height: 640 });
+            return t.modal({ url: './view.html?v=21', args: { view: v.view }, title: v.title || v.text, height: 640 });
           }
         };
       });
