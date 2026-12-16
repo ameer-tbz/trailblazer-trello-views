@@ -106,7 +106,21 @@
   // The API key is a public identifier (Trello designs it to live in Power-Up code).
   // It only works from the allowed origin, and every action uses each person's own token,
   // which Trello stores privately for them. No secret is used or stored here.
-  var APP = { appKey: '1545bc8076b21ee949786f8854e27424', appName: 'Trailblazer Quick Views', appAuthor: 'Trailblazer Marketing' };
+  // Each registered Power-Up passes its own (public) API key in the page address: ?key=...
+  var QS = new URLSearchParams(window.location.search);
+  var APP = { appKey: QS.get('key') || '1545bc8076b21ee949786f8854e27424', appName: QS.get('name') || 'Trailblazer Quick Views', appAuthor: 'Trailblazer Marketing' };
+  // Lists are matched by name so the same code works on any board
+  // (e.g. "To Dos" / "TODO 📚", "In Progress" / "DOING ⚙️", "Done" / "DONE! 🙌🏽").
+  function listKind(name) {
+    var n = (name || '').toLowerCase();
+    if (/\brecurring\b/.test(n)) return 'recurring';
+    if (/\bto ?-?dos?\b/.test(n)) return 'todo';
+    if (/\bin progress\b|\bdoing\b/.test(n)) return 'doing';
+    if (/\bdone\b/.test(n)) return 'done';
+    return null;
+  }
+  function firstOfKind(lists, kind) { return lists.filter(function (l) { return listKind(l.name) === kind; })[0]; }
+
   var AGILE_TOOLS = '59d4ef8cfea15a55b0086614';
   var t = window.TrelloPowerUp.iframe(APP);
   var api = t.getRestApi();
@@ -224,7 +238,7 @@
       // One-off tasks also move to the Done list. A recurring task (label or not) comes back
       // from Trello already rolled to its next date and not ticked, so it stays where it is.
       var isRecurring = (c.labels || []).some(function (l) { return l.name === 'Recurring'; }) || (after && after.dueComplete === false);
-      var doneList = listsAll.filter(function (l) { return l.name === 'Done'; })[0];
+      var doneList = firstOfKind(listsAll, 'done');
       if (!isRecurring && doneList) {
         fetch('https://api.trello.com/1/cards/' + id + '?key=' + APP.appKey + '&token=' + token, {
           method: 'PUT', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'idList=' + doneList.id + '&pos=top'
@@ -309,9 +323,9 @@
     if (Date.now() - lastSweep < 60000) return Promise.resolve(0);
     lastSweep = Date.now();
     return Promise.all([t.lists('id', 'name'), t.cards('id', 'idList', 'due', 'dueComplete', 'labels')]).then(function (r) {
-      var byName = {}; r[0].forEach(function (l) { byName[l.name] = l.id; });
-      var done = byName['Done']; if (!done) return 0;
-      var work = [byName['To Dos'], byName['In Progress']];
+      var doneL = firstOfKind(r[0], 'done'); if (!doneL) return 0;
+      var done = doneL.id;
+      var work = r[0].filter(function (l) { var k = listKind(l.name); return k === 'todo' || k === 'doing'; }).map(function (l) { return l.id; });
       function put(id, body) {
         return fetch('https://api.trello.com/1/cards/' + id + '?key=' + APP.appKey + '&token=' + token, {
           method: 'PUT', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body
@@ -324,7 +338,7 @@
       // 2. Ticked one-off task still in To Dos / In Progress -> move it to Done.
       //    Recurring tasks reset to not-ticked the moment they roll, so they never match this.
       var move = r[1].filter(function (c) { return work.indexOf(c.idList) > -1 && c.dueComplete && !recurring(c); });
-      var back = byName['Recurring'] || byName['To Dos'];
+      var backL = firstOfKind(r[0], 'recurring') || firstOfKind(r[0], 'todo'); var back = backL && backL.id;
       return Promise.all(tick.map(function (c) {
         return fetch('https://api.trello.com/1/cards/' + c.id + '?key=' + APP.appKey + '&token=' + token, {
           method: 'PUT', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'dueComplete=true'
@@ -361,7 +375,7 @@
         }).catch(function () { token = null; showAuthBanner(); });
         return;
       }
-      hits = cards.filter(function (c) { return c.due && !c.dueComplete && listName[c.idList] && listName[c.idList] !== 'Start Here' && listName[c.idList] !== 'Done' && inView(c.due, now); })
+      hits = cards.filter(function (c) { var k = listKind(listName[c.idList]); return c.due && !c.dueComplete && (k === 'todo' || k === 'doing' || k === 'recurring') && inView(c.due, now); })
                   .sort(function (a, b) { return new Date(a.due) - new Date(b.due); });
       document.getElementById('newBtn').style.display = token ? '' : 'none';
       if (!token) { showAuthBanner(); render(listName, now); return; }
@@ -402,8 +416,9 @@
     document.getElementById('nTime').value = view === 'nextday' ? '09:00' : '17:00';
     // Lists: everything except Start Here; default To Dos.
     var sel = document.getElementById('nList');
-    sel.innerHTML = listsAll.filter(function (l) { return l.name !== 'Start Here' && l.name !== 'OKRs'; })
-      .map(function (l) { return '<option value="' + l.id + '"' + (l.name === 'To Dos' ? ' selected' : '') + '>' + esc(l.name) + '</option>'; }).join('');
+    var defList = firstOfKind(listsAll, 'todo');
+    sel.innerHTML = listsAll.filter(function (l) { return listKind(l.name); })
+      .map(function (l) { return '<option value="' + l.id + '"' + (defList && l.id === defList.id ? ' selected' : '') + '>' + esc(l.name) + '</option>'; }).join('');
     // Labels: department labels first; status labels (OKR-only) left out.
     var skip = { 'On track': 1, 'At risk': 1, 'Off track': 1 };
     pick.labels = {};

@@ -21,7 +21,21 @@
     { text: 'Yesterday', view: 'yesterday', icon: 'done',    title: 'Done yesterday' }
   ];
 
-  var APP = { appKey: '1545bc8076b21ee949786f8854e27424', appName: 'Trailblazer Quick Views', appAuthor: 'Trailblazer Marketing' };
+  // Each registered Power-Up passes its own (public) API key in the page address: ?key=...
+  var QS = new URLSearchParams(window.location.search);
+  var APP = { appKey: QS.get('key') || '1545bc8076b21ee949786f8854e27424', appName: QS.get('name') || 'Trailblazer Quick Views', appAuthor: 'Trailblazer Marketing' };
+  // Lists are matched by name so the same code works on any board
+  // (e.g. "To Dos" / "TODO 📚", "In Progress" / "DOING ⚙️", "Done" / "DONE! 🙌🏽").
+  function listKind(name) {
+    var n = (name || '').toLowerCase();
+    if (/\brecurring\b/.test(n)) return 'recurring';
+    if (/\bto ?-?dos?\b/.test(n)) return 'todo';
+    if (/\bin progress\b|\bdoing\b/.test(n)) return 'doing';
+    if (/\bdone\b/.test(n)) return 'done';
+    return null;
+  }
+  function firstOfKind(lists, kind) { return lists.filter(function (l) { return listKind(l.name) === kind; })[0]; }
+
 
 
   // Cards moved to the Done list but not ticked complete get ticked here, using the viewer's own
@@ -31,9 +45,9 @@
     if (Date.now() - lastSweep < 60000) return Promise.resolve(0);
     lastSweep = Date.now();
     return Promise.all([t.lists('id', 'name'), t.cards('id', 'idList', 'due', 'dueComplete', 'labels')]).then(function (r) {
-      var byName = {}; r[0].forEach(function (l) { byName[l.name] = l.id; });
-      var done = byName['Done']; if (!done) return 0;
-      var work = [byName['To Dos'], byName['In Progress']];
+      var doneL = firstOfKind(r[0], 'done'); if (!doneL) return 0;
+      var done = doneL.id;
+      var work = r[0].filter(function (l) { var k = listKind(l.name); return k === 'todo' || k === 'doing'; }).map(function (l) { return l.id; });
       function put(id, body) {
         return fetch('https://api.trello.com/1/cards/' + id + '?key=' + APP.appKey + '&token=' + token, {
           method: 'PUT', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body
@@ -46,7 +60,7 @@
       // 2. Ticked one-off task still in To Dos / In Progress -> move it to Done.
       //    Recurring tasks reset to not-ticked the moment they roll, so they never match this.
       var move = r[1].filter(function (c) { return work.indexOf(c.idList) > -1 && c.dueComplete && !recurring(c); });
-      var back = byName['Recurring'] || byName['To Dos'];
+      var backL = firstOfKind(r[0], 'recurring') || firstOfKind(r[0], 'todo'); var back = backL && backL.id;
       return Promise.all(tick.map(function (c) {
         return fetch('https://api.trello.com/1/cards/' + c.id + '?key=' + APP.appKey + '&token=' + token, {
           method: 'PUT', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'dueComplete=true'
@@ -73,7 +87,7 @@
           text: v.text,
           callback: function (t) {
             // Opens a pop-up inside Trello, so it works in the desktop app and the browser.
-            return t.modal({ url: './view.html?v=21', args: { view: v.view }, title: v.title || v.text, height: 640 });
+            return t.modal({ url: './view.html?v=22&key=' + APP.appKey + '&name=' + encodeURIComponent(APP.appName), args: { view: v.view }, title: v.title || v.text, height: 640 });
           }
         };
       });
