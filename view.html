@@ -74,11 +74,16 @@
   .scope { display: inline-flex; background: #f1f2f4; border-radius: 6px; padding: 2px; margin-bottom: 5px; }
   .scope button { font: inherit; font-size: 12px; font-weight: 600; color: #44546f; background: none; border: 0; border-radius: 4px; padding: 4px 12px; cursor: pointer; }
   .scope button.on { background: #fff; color: #0c66e4; box-shadow: 0 1px 2px rgba(9,30,66,.2); }
+  .tabsrow .scope + .scope { margin-left: -6px; }
+  .assign { font-size: 11px; font-weight: 600; color: #44546f; background: #f1f2f4; border: 1px dashed #b3b9c4; border-radius: 4px; padding: 2px 7px; white-space: nowrap; cursor: pointer; }
+  .assign.set { border-style: solid; border-color: #dcdfe4; background: #f7f8f9; }
+  .assign:hover { background: #e9f2ff; border-color: #579dff; color: #0055cc; }
+  .assign input { font: inherit; font-size: 12px; border: 0; background: transparent; padding: 0; width: 118px; }
   .empty { color: #626f86; padding: 24px 0; text-align: center; }
 </style>
 </head>
 <body>
-<div class="tabsrow"><div class="tabs" id="tabs"></div><div class="scope" id="scope"><button type="button" data-s="mine">Mine</button><button type="button" data-s="team">Team</button></div></div>
+<div class="tabsrow"><div class="tabs" id="tabs"></div><div class="scope" id="dmode" title="List tasks by due date or by the day they are assigned to"><button type="button" data-m="due">Due</button><button type="button" data-m="assigned">Assigned</button></div><div class="scope" id="scope"><button type="button" data-s="mine">Mine</button><button type="button" data-s="team">Team</button></div></div>
 <div id="auth"></div>
 <div class="top"><p class="sub" id="sub"></p><button class="btn" id="newBtn" type="button" style="display:none">+ New task</button></div>
 <form class="new" id="newForm" autocomplete="off">
@@ -89,6 +94,7 @@
   <div class="row2">
     <div><label class="f" for="nDate">Due date</label><input type="date" id="nDate" required></div>
     <div><label class="f" for="nTime">Time</label><input type="time" id="nTime" required></div>
+    <div><label class="f" for="nStart">Assigned (optional)</label><input type="date" id="nStart"></div>
     <div><label class="f" for="nList">List</label><select id="nList"></select></div>
   </div>
   <label class="f">Labels</label>
@@ -124,7 +130,7 @@
   var AGILE_TOOLS = '59d4ef8cfea15a55b0086614';
   var t = window.TrelloPowerUp.iframe(APP);
   var api = t.getRestApi();
-  var scope = 'mine', token = null, comments = {}, expanded = {}, hits = [], board = null, listsAll = [], meId = null, LISTNAME = {};
+  var dateMode = 'due', allCards = [], starts = {}, scope = 'mine', token = null, comments = {}, expanded = {}, hits = [], board = null, listsAll = [], meId = null, LISTNAME = {};
   var view = t.arg('view') || 'today';
   var TABS = [['today', 'Today'], ['nextday', 'Tomorrow'], ['week', 'This week'], ['overdue', 'Overdue'], ['yesterday', 'Done yesterday']];
   function drawTabs() {
@@ -141,7 +147,19 @@
     yesterday: 'Ticked off yesterday.'
   };
 
+  var DESC_ASSIGNED = {
+    today: 'Assigned to today or earlier, not done.',
+    nextday: 'Assigned to tomorrow, not done.',
+    week: 'Assigned to the next 7 days, not done.',
+    overdue: 'Assigned to an earlier day, not done.'
+  };
+  // Assigned date = Trello's Start date on the card (the day you plan to work on it).
+  function startOf(c) { return c.start || starts[c.id] || null; }
+  function dateOf(c) { return dateMode === 'assigned' ? startOf(c) : c.due; }
+  function dayStart(d) { var x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+
   function inView(due, now) {
+    if (dateMode === 'assigned') now = dayStart(now); // assigned dates are whole days
     var d = new Date(due), end = new Date(now); end.setHours(23, 59, 59, 999);
     if (view === 'today') return d <= end;
     if (view === 'nextday') { var s1 = new Date(now); s1.setHours(0, 0, 0, 0); s1.setDate(s1.getDate() + 1); var e1 = new Date(s1); e1.setDate(e1.getDate() + 1); return d >= s1 && d < e1; }
@@ -173,7 +191,7 @@
   function updateSub() {
     var open = visible().filter(function (c) { return !c.done; });
     var total = open.reduce(function (s, c) { return s + (c.points || 0); }, 0);
-    var txt = DESC[view] + ' ' + open.length + (open.length === 1 ? ' card' : ' cards');
+    var txt = ((dateMode === 'assigned' && view !== 'yesterday') ? DESC_ASSIGNED[view] : DESC[view]) + ' ' + open.length + (open.length === 1 ? ' card' : ' cards');
     if (token) txt += ' · ' + hours(total);
     document.getElementById('sub').textContent = txt + '. Click a card to open it.';
   }
@@ -215,9 +233,13 @@
                 (token && view !== 'yesterday' ? '<button class="tick" title="Mark complete" aria-label="Mark complete"></button>' : '') +
                 '<div class="name' + (expanded[c.id] ? ' open' : '') + '">' + (labs ? '<div class="labels">' + labs + '</div>' : '') + esc(c.name) + details(c) + '</div>' +
                 (c.points != null ? '<span class="pts">' + hours(c.points) + '</span>' : '') +
+                (token && view !== 'yesterday'
+                  ? '<span class="assign' + (startOf(c) ? ' set' : '') + '" title="Set the day you plan to work on this">' +
+                    (startOf(c) ? 'Assigned ' + new Date(startOf(c)).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : '+ Assign') + '</span>'
+                  : '') +
                 (view === 'yesterday'
                   ? '<span class="due donechip">Done ' + new Date(c.doneAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + (c.doneBy ? ' · ' + esc(c.doneBy) : '') + '</span>'
-                  : '<span class="due ' + cls + '">' + (d < now ? 'Overdue · ' : '') + fmt(d) + '</span>') + avs + '</div>';
+                  : (c.due ? '<span class="due ' + cls + '">' + (d < now ? 'Overdue · ' : '') + fmt(d) + '</span>' : '<span class="due later">No due date</span>')) + avs + '</div>';
       });
     });
     out.innerHTML = html;
@@ -350,9 +372,54 @@
     }).catch(function () { return 0; });
   }
 
+  function buildHits() {
+    var now = new Date();
+    hits = allCards.filter(function (c) {
+      var k = listKind(LISTNAME[c.idList]), d = dateOf(c);
+      return d && !c.dueComplete && (k === 'todo' || k === 'doing' || k === 'recurring') && inView(d, now);
+    }).sort(function (a, b) { return new Date(dateOf(a)) - new Date(dateOf(b)); });
+  }
+
+  function loadStarts(boardId) {
+    return fetch('https://api.trello.com/1/boards/' + boardId + '/cards?fields=id,start&key=' + APP.appKey + '&token=' + token)
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (cs) { var m = {}; cs.forEach(function (c) { if (c.start) m[c.id] = c.start; }); return m; });
+  }
+
+  // Click the Assigned chip on a row to set, change or clear the assigned (start) date.
+  function editAssign(chip, row) {
+    var id = row.getAttribute('data-id');
+    var c = hits.filter(function (x) { return x.id === id; })[0]; if (!c || chip.querySelector('input')) return;
+    var cur = startOf(c);
+    var val = cur ? (function (d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); })(new Date(cur)) : '';
+    chip.innerHTML = '<input type="date" value="' + val + '">';
+    var inp = chip.querySelector('input'); inp.focus();
+    try { inp.showPicker(); } catch (err) {}
+    var done = false;
+    function save() {
+      if (done) return; done = true;
+      if (inp.value === val) { render(LISTNAME, new Date()); return; }
+      var iso = inp.value ? new Date(inp.value + 'T12:00').toISOString() : '';
+      fetch('https://api.trello.com/1/cards/' + id + '?key=' + APP.appKey + '&token=' + token, {
+        method: 'PUT', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'start=' + (iso ? encodeURIComponent(iso) : 'null')
+      }).then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        c.start = iso || null; if (iso) starts[id] = iso; else delete starts[id];
+        buildHits(); render(LISTNAME, new Date());
+      }).catch(function () {
+        render(LISTNAME, new Date());
+        var e = document.createElement('p'); e.className = 'err'; e.textContent = 'Could not save the assigned date for "' + c.name + '".';
+        document.getElementById('out').prepend(e);
+      });
+    }
+    inp.addEventListener('change', save);
+    inp.addEventListener('blur', function () { setTimeout(save, 150); });
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Escape') { done = true; render(LISTNAME, new Date()); } });
+  }
+
   function load() {
     Promise.all([
-      t.cards('id', 'name', 'desc', 'due', 'dueComplete', 'idList', 'labels', 'members'),
+      t.cards('id', 'name', 'desc', 'due', 'dueComplete', 'start', 'idList', 'labels', 'members'),
       t.lists('id', 'name'),
       t.board('id', 'labels', 'members'),
       t.member('id'),
@@ -375,11 +442,12 @@
         }).catch(function () { token = null; showAuthBanner(); });
         return;
       }
-      hits = cards.filter(function (c) { var k = listKind(listName[c.idList]); return c.due && !c.dueComplete && (k === 'todo' || k === 'doing' || k === 'recurring') && inView(c.due, now); })
-                  .sort(function (a, b) { return new Date(a.due) - new Date(b.due); });
+      allCards = cards;
+      buildHits();
       document.getElementById('newBtn').style.display = token ? '' : 'none';
       if (!token) { showAuthBanner(); render(listName, now); return; }
       render(listName, now);
+      loadStarts(boardId).then(function (m) { starts = m; buildHits(); render(listName, new Date()); }).catch(function () {});
       sweepDone(t, token);
       loadComments(boardId).then(function (m) { comments = m; render(listName, now); }).catch(function () {});
       loadPoints(boardId).then(function (pts) {
@@ -395,6 +463,7 @@
   document.getElementById('out').addEventListener('click', function (e) {
     var row = e.target.closest('.card'); if (!row) return;
     if (e.target.closest('.tick')) { e.stopPropagation(); complete(row); return; }
+    var chip = e.target.closest('.assign'); if (chip) { e.stopPropagation(); editAssign(chip, row); return; }
     if (e.target.closest('.more')) {
       e.stopPropagation(); var id = row.getAttribute('data-id');
       if (expanded[id]) delete expanded[id]; else expanded[id] = 1;
@@ -467,6 +536,8 @@
       idMembers: Object.keys(pick.members).join(','),
       pos: 'bottom'
     });
+    var nStart = document.getElementById('nStart').value;
+    if (nStart) body.set('start', new Date(nStart + 'T12:00').toISOString());
     var btn = document.getElementById('nSave'); btn.disabled = true; btn.textContent = 'Creating…';
     fetch('https://api.trello.com/1/cards?key=' + APP.appKey + '&token=' + token, {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString()
@@ -497,11 +568,22 @@
   document.getElementById('tabs').addEventListener('click', function (e) {
     var b = e.target.closest('.tab'); if (!b || b.getAttribute('data-v') === view) return;
     view = b.getAttribute('data-v'); expanded = {}; closeForm();
-    drawTabs(); document.getElementById('auth').innerHTML = '';
+    drawTabs(); drawMode(); document.getElementById('auth').innerHTML = '';
     var TITLES = { today: 'Today', nextday: 'Due tomorrow', week: 'Due in the next 7 days', overdue: 'Overdue', yesterday: 'Done yesterday' };
     try { t.updateModal({ title: TITLES[view] }); } catch (err) {}
     document.getElementById('out').innerHTML = '<div class="empty">Loading…</div>';
     load();
+  });
+
+  function drawMode() {
+    [].forEach.call(document.querySelectorAll('#dmode button'), function (b) { b.classList.toggle('on', b.getAttribute('data-m') === dateMode); });
+    document.getElementById('dmode').style.display = view === 'yesterday' ? 'none' : '';
+  }
+  document.getElementById('dmode').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b || b.getAttribute('data-m') === dateMode) return;
+    dateMode = b.getAttribute('data-m'); drawMode();
+    t.set('member', 'private', 'dateMode', dateMode).catch(function () {}); // remembered per person
+    buildHits(); render(LISTNAME, new Date());
   });
 
   document.getElementById('scope').addEventListener('click', function (e) {
@@ -512,8 +594,10 @@
   });
 
   drawTabs();
-  t.get('member', 'private', 'scope', 'mine').then(function (v) { scope = v === 'team' ? 'team' : 'mine'; })
-    .catch(function () {}).then(function () { drawScope(); load(); });
+  Promise.all([
+    t.get('member', 'private', 'scope', 'mine').then(function (v) { scope = v === 'team' ? 'team' : 'mine'; }).catch(function () {}),
+    t.get('member', 'private', 'dateMode', 'due').then(function (v) { dateMode = v === 'assigned' ? 'assigned' : 'due'; }).catch(function () {})
+  ]).then(function () { drawScope(); drawMode(); load(); });
 </script>
 </body>
 </html>
