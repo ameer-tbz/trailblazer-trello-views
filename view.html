@@ -457,7 +457,8 @@
       sweepDone(t, token);
       loadComments(boardId).then(function (m) { comments = m; render(listName, now); }).catch(function () {});
       loadPoints(boardId).then(function (pts) {
-        hits.forEach(function (c) { if (pts[c.id] != null) c.points = pts[c.id]; });
+        // Apply to every card, not just the ones visible now, so switching Due/Assigned keeps hours.
+        allCards.forEach(function (c) { if (pts[c.id] != null) c.points = pts[c.id]; });
         render(listName, now);
       }).catch(function () {
         // Token revoked or expired: ask again.
