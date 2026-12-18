@@ -412,9 +412,15 @@
         document.getElementById('out').prepend(e);
       });
     }
-    inp.addEventListener('change', save);
-    inp.addEventListener('blur', function () { setTimeout(save, 150); });
-    inp.addEventListener('keydown', function (e) { if (e.key === 'Escape') { done = true; render(LISTNAME, new Date()); } });
+    // Save when you pick from the calendar, press Enter, click away, or stop typing for a moment,
+    // not on every keystroke (typing "18" would otherwise save the 1st).
+    var timer = null;
+    inp.addEventListener('input', function () { clearTimeout(timer); if (inp.value) timer = setTimeout(save, 1500); }); // half-typed dates read as empty: never auto-save those
+    inp.addEventListener('blur', function () { clearTimeout(timer); setTimeout(save, 150); });
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { clearTimeout(timer); save(); }
+      if (e.key === 'Escape') { clearTimeout(timer); done = true; render(LISTNAME, new Date()); }
+    });
   }
 
   function load() {
